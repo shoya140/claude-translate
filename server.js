@@ -4,20 +4,10 @@ import Anthropic from "@anthropic-ai/sdk";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT ?? 3000);
-const MODEL = process.env.TRANSLATE_MODEL || "claude-haiku-5-5";
+const MODEL = process.env.TRANSLATE_MODEL || "claude-opus-5-6";
 const EFFORT = process.env.TRANSLATE_EFFORT || "medium";
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-
-// Server-side fallback is only available on these models; Haiku 5.5 has none.
-const SERVER_SIDE_FALLBACK_MODELS = new Set([
-  "claude-fable-5-1",
-  "claude-opus-5-5",
-  "claude-opus-5",
-  "claude-sonnet-5-5",
-]);
-const fallbackParams = SERVER_SIDE_FALLBACK_MODELS.has(MODEL)
-  ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }
-  : {};
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 const buildSystemPrompt = (source, target) => `You are a professional ${source}-to-${target} translator.
 Translate the ${source} text in the user's message into natural, fluent ${target}.
@@ -41,6 +31,27 @@ if (!EFFORTS.includes(EFFORT)) {
 }
 
 const client = new Anthropic();
+
+// Ask the Models API instead of hard-coding which models support server-side fallback, so new models work without edits.
+async function lookUpFallbackParams() {
+  try {
+    const info = await client.beta.models.retrieve(MODEL, { betas: [FALLBACK_BETA] });
+    return info.allowed_fallback_models?.length ? { betas: [FALLBACK_BETA], fallbacks: "default" } : {};
+  } catch (error) {
+    if (error instanceof Anthropic.NotFoundError) {
+      console.error(`TRANSLATE_MODEL "${MODEL}" was not found. Check the model ID.`);
+      process.exit(1);
+    }
+    if (error instanceof Anthropic.AuthenticationError) {
+      console.error("ANTHROPIC_API_KEY was rejected. Check the key in .env.");
+      process.exit(1);
+    }
+    console.warn(`Could not look up ${MODEL} (${error.message}); starting without server-side fallback.`);
+    return {};
+  }
+}
+
+const fallbackParams = await lookUpFallbackParams();
 const app = express();
 
 app.use(express.json({ limit: "1mb" }));
@@ -117,6 +128,21 @@ app.post("/api/translate", async (req, res) => {
   res.end();
 });
 
+// Without this, body-parser errors (malformed JSON, oversized text) come back as HTML the frontend can't parse.
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = error.status ?? 500;
+  if (status >= 500) console.error(error);
+  const message =
+    error.type === "entity.too.large"
+      ? "テキストが長すぎます (上限 1MB)。"
+      : status < 500
+        ? "リクエストの形式が正しくありません。"
+        : "サーバーでエラーが発生しました。";
+  res.status(status).json({ error: message });
+});
+
 app.listen(PORT, HOST, () => {
-  console.log(`Claude Translate: http://localhost:${PORT} (model: ${MODEL}, effort: ${EFFORT})`);
+  const fallback = fallbackParams.fallbacks ? "on" : "off";
+  console.log(`Claude Translate: http://localhost:${PORT} (model: ${MODEL}, effort: ${EFFORT}, fallback: ${fallback})`);
 });

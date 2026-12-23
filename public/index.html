@@ -258,7 +258,7 @@
           body: JSON.stringify({ text, target }),
         });
         if (!res.ok) {
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
           throw new Error(data.error ?? `HTTP ${res.status}`);
         }
 
