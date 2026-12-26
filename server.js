@@ -3,6 +3,7 @@ import express from "express";
 import Anthropic from "@anthropic-ai/sdk";
 
 const HOST = "127.0.0.1";
+const ALLOWED_HOSTNAMES = ["localhost", HOST];
 const PORT = Number(process.env.PORT ?? 3000);
 const MODEL = process.env.TRANSLATE_MODEL || "claude-opus-5-6";
 const EFFORT = process.env.TRANSLATE_EFFORT || "medium";
@@ -53,6 +54,12 @@ async function lookUpFallbackParams() {
 
 const fallbackParams = await lookUpFallbackParams();
 const app = express();
+
+// Without this, a malicious page could point its own domain at 127.0.0.1 (DNS rebinding) and spend the API key.
+app.use((req, res, next) => {
+  if (ALLOWED_HOSTNAMES.includes(req.hostname)) return next();
+  res.status(403).json({ error: "このアプリは localhost か 127.0.0.1 で開いてください。" });
+});
 
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(import.meta.dirname, "public")));
