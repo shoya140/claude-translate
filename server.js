@@ -149,7 +149,15 @@ app.use((error, req, res, next) => {
   res.status(status).json({ error: message });
 });
 
-app.listen(PORT, HOST, () => {
+app.listen(PORT, HOST, (error) => {
+  if (error) {
+    const reason =
+      error.code === "EADDRINUSE"
+        ? `Port ${PORT} is already in use. Stop the program using it, or set another PORT in .env.`
+        : `Could not start the server: ${error.message}`;
+    console.error(reason);
+    process.exit(1);
+  }
   const fallback = fallbackParams.fallbacks ? "on" : "off";
   console.log(`Claude Translate: http://localhost:${PORT} (model: ${MODEL}, effort: ${EFFORT}, fallback: ${fallback})`);
 });
